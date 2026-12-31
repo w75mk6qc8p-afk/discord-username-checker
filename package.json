@@ -9,7 +9,6 @@
     "node": ">=18.0.0"
   },
   "dependencies": {
-    "express": "^4.19.2",
-    "undici": "^6.19.8"
+    "express": "^4.19.2"
   }
 }
