@@ -40,9 +40,7 @@
     color: #fff;
     cursor: pointer;
   }
-  #mainBtn.running {
-    background: #da373c;
-  }
+  #mainBtn.running { background: #da373c; }
   .stats {
     display: flex;
     justify-content: space-between;
@@ -113,17 +111,28 @@
 const LETTERS = 'abcdefghijklmnopqrstuvwxyz';
 const SEMI_MID = '0123456789_.';
 const NON_DOT = '0123456789_';
-
-// أقصى وقت انتظار عند الحظر المؤقت (ثانية)
-const MAX_WAIT_SECONDS = 25;
-// تأخير بين كل فحص وفحص (ميلي ثانية) - زوده إذا يوقف كثير
-const DELAY_BETWEEN_CHECKS = 700;
+const MAX_WAIT_SECONDS = 20;
+const DELAY_BETWEEN_CHECKS = 400;
 
 let running = false;
 let checked = 0;
 let taken = 0;
-const foundSet = new Set();
-const seen = new Set();
+let foundSet = new Set();
+let seen = new Set();
+
+// تحميل المتاح المحفوظ
+try {
+  const saved = JSON.parse(localStorage.getItem('found_usernames') || '[]');
+  if (Array.isArray(saved)) {
+    foundSet = new Set(saved);
+  }
+} catch {}
+
+function saveFound() {
+  try {
+    localStorage.setItem('found_usernames', JSON.stringify([...foundSet]));
+  } catch {}
+}
 
 function rand(str) {
   return str[Math.floor(Math.random() * str.length)];
@@ -150,27 +159,36 @@ function generateUsername() {
   }
 }
 
+function renderFound() {
+  const list = document.getElementById('foundList');
+  list.innerHTML = '';
+
+  if (foundSet.size === 0) {
+    list.innerHTML = '<div class="empty">لا يوجد بعد...</div>';
+  } else {
+    [...foundSet].reverse().forEach(username => {
+      const div = document.createElement('div');
+      div.className = 'found-item';
+      div.innerHTML = `<span>${username}</span><span>✅ صحيح/متاح</span>`;
+      div.onclick = () => {
+        navigator.clipboard.writeText(username);
+        div.innerHTML = `<span>${username}</span><span>تم النسخ 📋</span>`;
+        setTimeout(() => {
+          div.innerHTML = `<span>${username}</span><span>✅ صحيح/متاح</span>`;
+        }, 1200);
+      };
+      list.appendChild(div);
+    });
+  }
+
+  document.getElementById('foundCount').textContent = foundSet.size;
+}
+
 function addFound(username) {
   if (foundSet.has(username)) return;
   foundSet.add(username);
-
-  const list = document.getElementById('foundList');
-  const empty = list.querySelector('.empty');
-  if (empty) empty.remove();
-
-  const div = document.createElement('div');
-  div.className = 'found-item';
-  div.innerHTML = `<span>${username}</span><span>✅ صحيح/متاح</span>`;
-  div.onclick = () => {
-    navigator.clipboard.writeText(username);
-    div.innerHTML = `<span>${username}</span><span>تم النسخ 📋</span>`;
-    setTimeout(() => {
-      div.innerHTML = `<span>${username}</span><span>✅ صحيح/متاح</span>`;
-    }, 1200);
-  };
-
-  list.prepend(div);
-  document.getElementById('foundCount').textContent = foundSet.size;
+  saveFound();
+  renderFound();
 }
 
 function sleep(ms) {
@@ -184,9 +202,11 @@ async function checkOne(username) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ username })
     });
+
+    if (!res.ok) return { status: 'error', reason: 'http_' + res.status };
     return await res.json();
   } catch {
-    return { status: 'error' };
+    return { status: 'error', reason: 'client_fetch_failed' };
   }
 }
 
@@ -208,13 +228,11 @@ async function runLoop() {
 
     if (result.status === 'rate_limit') {
       let waitSec = Number(result.retry_after) || 3;
-
-      // إذا ديسكورد طلب انتظار طويل جداً (مثل 1000 ثانية) نخليه بحد أقصى 25 ثانية
       if (waitSec > MAX_WAIT_SECONDS) waitSec = MAX_WAIT_SECONDS;
       waitSec = Math.max(1, Math.ceil(waitSec));
 
       let left = waitSec;
-      document.getElementById('current').textContent = `⏳ حد مؤقت من ديسكورد... انتظار ${left} ثانية`;
+      document.getElementById('current').textContent = `⏳ انتظار مؤقت ${left} ثانية...`;
 
       while (running && left > 0) {
         await sleep(1000);
@@ -227,8 +245,8 @@ async function runLoop() {
     }
 
     if (result.status === 'error') {
-      document.getElementById('current').textContent = '⚠️ مشكلة اتصال... إعادة المحاولة بعد 2 ثانية';
-      await sleep(2000);
+      document.getElementById('current').textContent = `⚠️ مشكلة اتصال (${result.reason || 'network'})... إعادة المحاولة`;
+      await sleep(2500);
       continue;
     }
 
@@ -260,6 +278,8 @@ function toggle() {
     document.getElementById('current').textContent = 'تم الإيقاف يدوياً';
   }
 }
+
+renderFound();
 </script>
 </body>
 </html>
