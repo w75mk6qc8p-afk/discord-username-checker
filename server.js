@@ -1,6 +1,9 @@
 const express = require('express');
 const path = require('path');
-const { ProxyAgent } = require('undici');
+const dns = require('dns');
+
+// تفضيل IPv4 لتجنب مشاكل الاتصال في Render
+dns.setDefaultResultOrder('ipv4first');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -8,70 +11,58 @@ const PORT = process.env.PORT || 3000;
 app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public')));
 
-// بروكسي اختياري من متغيرات البيئة PROXIES (مفصولة بفاصلة أو سطر جديد)
-const proxyList = (process.env.PROXIES || '')
-  .split(/[\n,]+/)
-  .map(s => s.trim())
-  .filter(Boolean);
-
-const agentCache = new Map();
-let proxyIndex = 0;
-
-function getAgent() {
-  if (!proxyList.length) return null;
-  const proxyUrl = proxyList[proxyIndex % proxyList.length];
-  proxyIndex++;
-  if (!agentCache.has(proxyUrl)) {
-    agentCache.set(proxyUrl, new ProxyAgent(proxyUrl));
-  }
-  return agentCache.get(proxyUrl);
-}
-
-app.post('/api/check', async (req, res) => {
-  const { username } = req.body;
-  if (!username) return res.status(400).json({ status: 'invalid' });
+async function askDiscord(username) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12000);
 
   try {
-    const options = {
+    const response = await fetch('https://discord.com/api/v9/unique-username/username-attempt-unauthed', {
       method: 'POST',
+      signal: controller.signal,
       headers: {
         'Content-Type': 'application/json',
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+        'Accept': '*/*',
+        'Accept-Language': 'en-US,en;q=0.9',
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
         'Origin': 'https://discord.com',
-        'Referer': 'https://discord.com/'
+        'Referer': 'https://discord.com/',
+        'x-discord-locale': 'en-US',
+        'x-debug-options': 'bugReporterEnabled'
       },
       body: JSON.stringify({ username })
-    };
-
-    const agent = getAgent();
-    if (agent) options.dispatcher = agent;
-
-    const response = await fetch('https://discord.com/api/v9/unique-username/username-attempt-unauthed', options);
+    });
 
     if (response.status === 429) {
       const data = await response.json().catch(() => ({}));
-      return res.json({
-        status: 'rate_limit',
-        retry_after: Number(data.retry_after) || 3
-      });
+      return { status: 'rate_limit', retry_after: Number(data.retry_after) || 3 };
     }
 
     if (response.status === 403 || response.status >= 500) {
-      return res.json({ status: 'rate_limit', retry_after: 8 });
+      return { status: 'rate_limit', retry_after: 5 };
     }
 
-    const data = await response.json().catch(() => ({}));
+    const data = await response.json().catch(() => null);
+    if (!data) return { status: 'error', reason: 'bad_response' };
 
-    if (data.taken === false) {
-      return res.json({ status: 'available' });
-    } else if (data.taken === true) {
-      return res.json({ status: 'taken' });
-    } else {
-      return res.json({ status: 'invalid' });
-    }
+    if (data.taken === false) return { status: 'available' };
+    if (data.taken === true) return { status: 'taken' };
+    return { status: 'invalid' };
   } catch (err) {
-    return res.json({ status: 'error' });
+    return {
+      status: 'error',
+      reason: err.name === 'AbortError' ? 'timeout' : String(err.message || 'network_error')
+    };
+  } finally {
+    clearTimeout(timer);
   }
+}
+
+app.post('/api/check', async (req, res) => {
+  const { username } = req.body || {};
+  if (!username) return res.status(400).json({ status: 'invalid' });
+
+  const result = await askDiscord(username);
+  res.json(result);
 });
 
 app.get('*', (req, res) => {
@@ -79,5 +70,5 @@ app.get('*', (req, res) => {
 });
 
 app.listen(PORT, () => {
-  console.log(`Server running on port ${PORT}`);
+  console.log('Server running on port ' + PORT);
 });
