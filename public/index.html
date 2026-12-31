@@ -114,6 +114,11 @@ const LETTERS = 'abcdefghijklmnopqrstuvwxyz';
 const SEMI_MID = '0123456789_.';
 const NON_DOT = '0123456789_';
 
+// أقصى وقت انتظار عند الحظر المؤقت (ثانية)
+const MAX_WAIT_SECONDS = 25;
+// تأخير بين كل فحص وفحص (ميلي ثانية) - زوده إذا يوقف كثير
+const DELAY_BETWEEN_CHECKS = 700;
+
 let running = false;
 let checked = 0;
 let taken = 0;
@@ -127,17 +132,14 @@ function rand(str) {
 function generateUsername() {
   const mode = Math.floor(Math.random() * 3);
 
-  // 3L
   if (mode === 0) {
     return rand(LETTERS) + rand(LETTERS) + rand(LETTERS);
   }
 
-  // 4L
   if (mode === 1) {
     return rand(LETTERS) + rand(LETTERS) + rand(LETTERS) + rand(LETTERS);
   }
 
-  // Semi 3L (حرف + رقم/رمز)
   const sub = Math.floor(Math.random() * 3);
   if (sub === 0) {
     return rand(LETTERS) + rand(SEMI_MID) + rand(LETTERS);
@@ -205,22 +207,28 @@ async function runLoop() {
     if (!running) break;
 
     if (result.status === 'rate_limit') {
-      const waitSec = Math.max(1, Number(result.retry_after) || 3);
-      let left = Math.ceil(waitSec);
-      document.getElementById('current').textContent = `⏳ حد مؤقت من ديسكورد... انتظار ${left} ثانية ثم يكمل تلقائياً`;
+      let waitSec = Number(result.retry_after) || 3;
+
+      // إذا ديسكورد طلب انتظار طويل جداً (مثل 1000 ثانية) نخليه بحد أقصى 25 ثانية
+      if (waitSec > MAX_WAIT_SECONDS) waitSec = MAX_WAIT_SECONDS;
+      waitSec = Math.max(1, Math.ceil(waitSec));
+
+      let left = waitSec;
+      document.getElementById('current').textContent = `⏳ حد مؤقت من ديسكورد... انتظار ${left} ثانية`;
+
       while (running && left > 0) {
         await sleep(1000);
         left--;
         if (running) {
-          document.getElementById('current').textContent = `⏳ انتظار ${Math.max(left,0)} ثانية ثم يكمل...`;
+          document.getElementById('current').textContent = `⏳ انتظار ${Math.max(left, 0)} ثانية ثم يكمل...`;
         }
       }
       continue;
     }
 
     if (result.status === 'error') {
-      document.getElementById('current').textContent = '⚠️ مشكلة اتصال... إعادة المحاولة';
-      await sleep(1500);
+      document.getElementById('current').textContent = '⚠️ مشكلة اتصال... إعادة المحاولة بعد 2 ثانية';
+      await sleep(2000);
       continue;
     }
 
@@ -234,7 +242,7 @@ async function runLoop() {
       document.getElementById('takenCount').textContent = taken;
     }
 
-    await sleep(250);
+    await sleep(DELAY_BETWEEN_CHECKS);
   }
 }
 
