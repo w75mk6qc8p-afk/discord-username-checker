@@ -39,7 +39,6 @@
     background: #5865F2;
     color: #fff;
     cursor: pointer;
-    transition: 0.2s;
   }
   #mainBtn.running {
     background: #da373c;
@@ -73,9 +72,6 @@
     align-items: center;
     cursor: pointer;
   }
-  .found-item:active {
-    background: #1e5234;
-  }
   .empty {
     color: #6d727c;
     text-align: center;
@@ -84,35 +80,33 @@
   }
   #current {
     font-size: 13px;
-    color: #6d727c;
-    margin-top: 8px;
+    color: #949ba4;
+    margin-top: 10px;
     text-align: center;
     font-family: monospace;
-    height: 18px;
+    min-height: 36px;
   }
 </style>
 </head>
 <body>
 
-  <!-- الخانة الخاصة بالمتاح -->
   <div class="board">
     <div class="title">
-      <span>✅ اليوزرات المتاحة (اضغط للنسخ)</span>
+      <span>✅ اليوزرات الصحيحة (اضغط للنسخ)</span>
       <span id="foundCount">0</span>
     </div>
     <div id="foundList">
-      <div class="empty">لا توجد يوزرات متاحة بعد...</div>
+      <div class="empty">لا يوجد بعد...</div>
     </div>
   </div>
 
-  <!-- الزر الوحيد -->
   <div class="board">
-    <button id="mainBtn" onclick="toggle()">▶ تشغيل التوليد</button>
+    <button id="mainBtn" onclick="toggle()">▶ تشغيل التوليد المستمر</button>
     <div class="stats">
       <span>تم الفحص: <b id="checkedCount">0</b></span>
       <span>محجوز: <b id="takenCount">0</b></span>
     </div>
-    <div id="current">في الانتظار...</div>
+    <div id="current">جاهز...</div>
   </div>
 
 <script>
@@ -123,38 +117,33 @@ const NON_DOT = '0123456789_';
 let running = false;
 let checked = 0;
 let taken = 0;
-let foundSet = new Set();
-let seen = new Set();
-let activeWorkers = 0;
-let pauseUntil = 0;
+const foundSet = new Set();
+const seen = new Set();
 
 function rand(str) {
   return str[Math.floor(Math.random() * str.length)];
 }
 
 function generateUsername() {
-  const mode = Math.floor(Math.random() * 3); // 0:3L, 1:4L, 2:semi3
+  const mode = Math.floor(Math.random() * 3);
 
-  // ثلاثي حروف (3L)
+  // 3L
   if (mode === 0) {
     return rand(LETTERS) + rand(LETTERS) + rand(LETTERS);
   }
 
-  // رباعي حروف (4L)
+  // 4L
   if (mode === 1) {
     return rand(LETTERS) + rand(LETTERS) + rand(LETTERS) + rand(LETTERS);
   }
 
-  // شبه ثلاثي (Semi 3L): يحتوي حرف + رقم أو رمز
+  // Semi 3L (حرف + رقم/رمز)
   const sub = Math.floor(Math.random() * 3);
   if (sub === 0) {
-    // حرف - رمز/رقم - حرف
     return rand(LETTERS) + rand(SEMI_MID) + rand(LETTERS);
   } else if (sub === 1) {
-    // حرف - حرف - رقم/شرطة سفلية
     return rand(LETTERS) + rand(LETTERS) + rand(NON_DOT);
   } else {
-    // رقم/شرطة سفلية - حرف - حرف
     return rand(NON_DOT) + rand(LETTERS) + rand(LETTERS);
   }
 }
@@ -169,17 +158,21 @@ function addFound(username) {
 
   const div = document.createElement('div');
   div.className = 'found-item';
-  div.innerHTML = `<span>${username}</span><span>✅ متاح</span>`;
+  div.innerHTML = `<span>${username}</span><span>✅ صحيح/متاح</span>`;
   div.onclick = () => {
     navigator.clipboard.writeText(username);
     div.innerHTML = `<span>${username}</span><span>تم النسخ 📋</span>`;
     setTimeout(() => {
-      div.innerHTML = `<span>${username}</span><span>✅ متاح</span>`;
+      div.innerHTML = `<span>${username}</span><span>✅ صحيح/متاح</span>`;
     }, 1200);
   };
 
   list.prepend(div);
   document.getElementById('foundCount').textContent = foundSet.size;
+}
+
+function sleep(ms) {
+  return new Promise(r => setTimeout(r, ms));
 }
 
 async function checkOne(username) {
@@ -195,16 +188,8 @@ async function checkOne(username) {
   }
 }
 
-async function workerLoop() {
-  activeWorkers++;
+async function runLoop() {
   while (running) {
-    // إذا وصلنا حد الطلبات ننتظر شوي
-    const now = Date.now();
-    if (now < pauseUntil) {
-      await new Promise(r => setTimeout(r, 300));
-      continue;
-    }
-
     let username = generateUsername();
     let tries = 0;
     while (seen.has(username) && tries < 10) {
@@ -212,23 +197,30 @@ async function workerLoop() {
       tries++;
     }
     seen.add(username);
-
-    if (seen.size > 100000) seen.clear();
+    if (seen.size > 200000) seen.clear();
 
     document.getElementById('current').textContent = `جاري فحص: ${username}`;
 
     const result = await checkOne(username);
-
     if (!running) break;
 
     if (result.status === 'rate_limit') {
-      const waitMs = Math.min((result.retry_after || 2) * 1000, 10000);
-      pauseUntil = Date.now() + waitMs;
+      const waitSec = Math.max(1, Number(result.retry_after) || 3);
+      let left = Math.ceil(waitSec);
+      document.getElementById('current').textContent = `⏳ حد مؤقت من ديسكورد... انتظار ${left} ثانية ثم يكمل تلقائياً`;
+      while (running && left > 0) {
+        await sleep(1000);
+        left--;
+        if (running) {
+          document.getElementById('current').textContent = `⏳ انتظار ${Math.max(left,0)} ثانية ثم يكمل...`;
+        }
+      }
       continue;
     }
 
     if (result.status === 'error') {
-      await new Promise(r => setTimeout(r, 500));
+      document.getElementById('current').textContent = '⚠️ مشكلة اتصال... إعادة المحاولة';
+      await sleep(1500);
       continue;
     }
 
@@ -242,10 +234,8 @@ async function workerLoop() {
       document.getElementById('takenCount').textContent = taken;
     }
 
-    // تأخير بسيط جداً حتى يكون الفحص سريع وبدون حظر
-    await new Promise(r => setTimeout(r, 120));
+    await sleep(250);
   }
-  activeWorkers--;
 }
 
 function toggle() {
@@ -253,16 +243,13 @@ function toggle() {
   const btn = document.getElementById('mainBtn');
 
   if (running) {
-    btn.textContent = '⏹ إيقاف التوليد';
+    btn.textContent = '⏹ إيقاف';
     btn.classList.add('running');
-    // تشغيل 6 عمال فحص بالتوازي
-    for (let i = 0; i < 6; i++) {
-      workerLoop();
-    }
+    runLoop();
   } else {
-    btn.textContent = '▶ تشغيل التوليد';
+    btn.textContent = '▶ تشغيل التوليد المستمر';
     btn.classList.remove('running');
-    document.getElementById('current').textContent = 'تم الإيقاف';
+    document.getElementById('current').textContent = 'تم الإيقاف يدوياً';
   }
 }
 </script>
